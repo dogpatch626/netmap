@@ -42,7 +42,7 @@ export default function App() {
     setError(undefined);
     try {
       const r = await fetch('/api/graph' + (rescan ? '?rescan=1' : ''));
-      if (!r.ok) throw new Error(await r.text());
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? r.statusText);
       const data = await r.json();
       await document.fonts.ready; // 3D labels are canvas text; draw them in BM Hanna Air, not the fallback
       setGraph(data);

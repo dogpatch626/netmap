@@ -4,16 +4,18 @@
   "type": "module",
   "description": "3D map of your home network, served locally",
   "scripts": {
-    "start": "node server.mjs",
-    "test": "node server.mjs --test",
+    "start": "node server/index.ts",
+    "test": "node --test test/*.test.ts",
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=24"
   },
   "dependencies": {
+    "@fastify/static": "^11.0.0",
+    "fastify": "^5.12.10",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-force-graph-3d": "^1.30.0",

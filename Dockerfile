@@ -4,15 +4,19 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
-RUN node server.mjs --test && npm run build
+RUN npm test && npm run typecheck && npm run build
 
 FROM node:24-alpine
 WORKDIR /app
-# No extra packages: busybox already provides ping, arp, ip and netstat.
+# No extra packages: busybox already provides ping, arp, ip, netstat and wget.
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
-COPY server.mjs package.json ./
+COPY server ./server
+COPY shared ./shared
 # Listen on the LAN so phones and laptops can open it; your router keeps it off the internet.
-ENV HOST=0.0.0.0 PORT=3000
+ENV HOST=0.0.0.0 PORT=3000 NODE_ENV=production
 EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- "http://127.0.0.1:${PORT}/api/health" || exit 1
 # Runs as root: with host networking, unprivileged ping depends on the host's ping_group_range sysctl.
-CMD ["node", "server.mjs"]
+CMD ["node", "server/index.ts"]
