@@ -328,15 +328,16 @@ async function tick() {
     if (gw) ping(gw).then(ms => { latest.router = ms; });
     ping(INTERNET).then(ms => { latest.internet = ms; });
   }
-  if (ticks % 10 === 0) piholeStats(ticks % 60 === 0).then(p => { latest.pihole = p; });
-  if (ticks % 3 === 0) connections(graph).then(list => { latest.connections = list; });
+  // Pi-hole and the connection list (lsof) only matter while a page is open.
+  if (clients.size && ticks % 10 === 0) piholeStats(ticks % 60 === 0).then(p => { latest.pihole = p; });
+  if (clients.size && ticks % 3 === 0) connections(graph).then(list => { latest.connections = list; });
   if (ticks % 5 === 0) {
     for (const n of graph?.nodes ?? []) if (n.kind === 'device') ping(n.ip).then(ms => { latest.devices[n.ip] = ms; });
   }
   ticks++;
 
   const [bytes, wan] = await Promise.all([iface ? ifaceBytes(iface) : null, wanBytes(gw)]);
-  const conns = latest.connections?.reduce((n, c) => n + c.count, 0) ?? null;
+  const conns = clients.size ? latest.connections?.reduce((n, c) => n + c.count, 0) ?? null : null;
   const t = Date.now();
   const dt = prev && (t - prev.t) / 1000;
   const rate = k => (bytes && prev ? Math.max(0, (bytes[k] - prev[k]) / dt) : null);
@@ -344,23 +345,55 @@ async function tick() {
   const sample = { t, rx: rate('rx'), tx: rate('tx'), wanRx: wanRate('rx'), wanTx: wanRate('tx'), conns, ...latest, devices: { ...latest.devices } };
   prev = bytes && { t, ...bytes };
   prevWan = wan && { t, ...wan };
+  record(sample);
   for (const res of clients) res.write(`data: ${JSON.stringify(sample)}\n\n`);
+}
+
+// ---- History: the numeric series averaged into 1 s, 10 s and 1 min buckets ----
+// ponytail: in memory only (about 1,600 points per series); a restart starts empty. Persist to disk if that matters.
+export const RANGES = { '60s': { step: 1000, max: 60 }, '10m': { step: 10_000, max: 60 }, '24h': { step: 60_000, max: 1440 } };
+const buckets = Object.fromEntries(Object.keys(RANGES).map(k => [k, []]));
+const SERIES = ['rx', 'tx', 'wanRx', 'wanTx', 'router', 'internet', 'conns'];
+
+export function record(sample, into = buckets) {
+  const values = Object.fromEntries([
+    ...SERIES.map(k => [k, sample[k]]),
+    ...Object.entries(sample.devices ?? {}).map(([ip, v]) => [`dev:${ip}`, v]),
+  ]);
+  for (const [range, { step, max }] of Object.entries(RANGES)) {
+    const list = into[range], t = Math.floor(sample.t / step) * step;
+    let b = list.at(-1);
+    if (b?.t !== t) { list.push(b = { t, sum: {}, n: {}, seen: {} }); if (list.length > max) list.shift(); }
+    for (const [k, v] of Object.entries(values)) {
+      b.seen[k] = true;
+      if (v != null) { b.sum[k] = (b.sum[k] ?? 0) + v; b.n[k] = (b.n[k] ?? 0) + 1; }
+    }
+  }
+}
+// A bucket's value is the mean of the samples that had one; null when every sample was null (e.g. no ping reply).
+export const flatten = list => list.map(b => Object.fromEntries([['t', b.t], ...Object.keys(b.seen).map(k => [k, b.n[k] ? b.sum[k] / b.n[k] : null])]));
+
+export function history(req, res) {
+  startSampler();
+  const range = new URL(req.url, 'http://x').searchParams.get('range');
+  if (!RANGES[range]) return res.writeHead(400).end('range must be 60s, 10m or 24h');
+  res.setHeader('content-type', 'application/json').end(JSON.stringify({ step: RANGES[range].step, max: RANGES[range].max, points: flatten(buckets[range]) }));
+}
+
+// Once started (by the first page load), sampling keeps going so the 10 min and 24 h ranges fill in.
+function startSampler() {
+  if (timer) return;
+  cache ??= scan();
+  timer = setInterval(tick, 1000);
+  tick();
 }
 
 export function live(req, res) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
   clients.add(res);
-  if (!timer) { // only sample while someone is watching
-    prev = prevWan = null;
-    ticks = 0;
-    igdTried = false; // a failed router discovery gets another go each session
-    timer = setInterval(tick, 1000);
-    tick();
-  }
-  req.on('close', () => {
-    clients.delete(res);
-    if (!clients.size) { clearInterval(timer); timer = null; }
-  });
+  igdTried = false; // a failed router discovery gets another go when a page opens
+  startSampler();
+  req.on('close', () => clients.delete(res));
 }
 
 // Blocks DNS rebinding: a web page on someone else's domain can't point that name at this server and read your
@@ -425,12 +458,19 @@ if (isMain && process.argv.includes('--test')) {
     [{ app: null, pid: null, host: '172.17.0.1', port: 5555 }, { app: null, pid: null, host: '10.0.0.9', port: 6000 }]);
   assert.ok(isPiholeAuth('{"session":{"valid":false,"totp":false,"sid":null,"validity":-1,"message":"no SID provided"},"took":1e-5}'));
   assert.ok(!isPiholeAuth('{"error":"unauthorized"}') && !isPiholeAuth('<html>login</html>'));
+  const hb = { '60s': [], '10m': [], '24h': [] };
+  record({ t: 10_000, rx: 100, router: 2, devices: { '10.0.0.5': null } }, hb);
+  record({ t: 10_500, rx: 300, router: null, devices: { '10.0.0.5': null } }, hb);
+  record({ t: 11_000, rx: 50, router: 4, devices: { '10.0.0.5': 7 } }, hb);
+  assert.deepStrictEqual(flatten(hb['10m']).map(p => [p.t, p.rx, p.router, p['dev:10.0.0.5']]), [[10_000, 150, 3, 7]]);
+  assert.deepStrictEqual(flatten(hb['60s']).map(p => [p.t, p.rx, p['dev:10.0.0.5']]), [[10_000, 200, null], [11_000, 50, 7]]);
   assert.strictEqual(clampMask('255.255.0.0'), '255.255.255.0');
   assert.strictEqual(counterRate(500, 2 ** 32 - 500, 1), 1000); // 32-bit wrap
   console.log('ok');
 } else if (isMain) {
   http.createServer((req, res) =>
     !hostAllowed(req.headers.host) ? res.writeHead(403).end('Host not allowed. Open netmap by IP address, or add this name to ALLOWED_HOSTS.')
-      : req.url.startsWith('/api/graph') ? api(req, res) : req.url.startsWith('/api/live') ? live(req, res) : serveStatic(req, res))
-    .listen(PORT, HOST, () => console.log(`http://netmap.localhost${PORT === 80 ? '' : `:${PORT}`}  (or http://${HOST}:${PORT})`));
+      : req.url.startsWith('/api/graph') ? api(req, res) : req.url.startsWith('/api/live') ? live(req, res)
+        : req.url.startsWith('/api/history') ? history(req, res) : serveStatic(req, res))
+    .listen(PORT, HOST, () => console.log(`http://${HOST}:${PORT}`));
 }
