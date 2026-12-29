@@ -24,7 +24,13 @@ git clone <this repo> netmap && cd netmap
 docker compose up -d --build
 ```
 
-Then open `http://<that-box's-IP>:3000` from any device on your Wi-Fi.
+Then open **`http://netmap.local:3000`** from any device on your Wi-Fi (or `http://<that-box's-IP>:3000`).
+
+### Choosing the URL
+
+- **`<name>.local`, no setup:** netmap announces itself on your network over mDNS (Bonjour), the same way printers do. Change the name with `NETMAP_HOSTNAME: mynet` for `http://mynet.local:3000`; set it empty to turn this off. Works on macOS, iOS, Windows 10+, most Linux desktops and recent Android.
+- **Your own domain** (e.g. `netmap.home`): add a local DNS record pointing at the box, in Pi-hole (Local DNS → DNS Records) or your router, then set `ALLOWED_HOSTS: netmap.home` so netmap accepts that name.
+- **No port in the URL:** set `PORT: 80` and add `NET_BIND_SERVICE` to `cap_add`. Port 80 must be free, so not on the same box as Pi-hole's web interface.
 
 - **Host networking is required** (`network_mode: host` in `compose.yaml`). The container has to be on your LAN to scan it.
 - **Linux only.** Docker Desktop on macOS and Windows runs containers inside a VM that can't see your LAN properly. On a Mac, run `npm start` instead.

@@ -8,11 +8,15 @@ services:
     restart: unless-stopped
     # Least privilege: the only capability kept is NET_RAW, for ping.
     cap_drop: [ALL]
-    cap_add: [NET_RAW]
+    cap_add: [NET_RAW]   # add NET_BIND_SERVICE here too if you set PORT: 80
     security_opt: [no-new-privileges:true]
     read_only: true
     environment:
-      PORT: 3000
+      PORT: 3000             # 80 drops the ":3000" from the URL (needs NET_BIND_SERVICE above, and port 80 free)
+      # The name netmap answers to on your network: http://netmap.local:3000. Empty turns it off.
+      # NETMAP_HOSTNAME: netmap
+      # Your own domain instead (a local DNS record in Pi-hole or your router pointing at this box):
+      # ALLOWED_HOSTS: netmap.home
       # HOST: 127.0.0.1      # only the Docker host itself can open the page
       # PING_TARGET: 9.9.9.9 # internet latency target (default 1.1.1.1)
       # Pi-hole stats: found automatically on your network; give it a password to read them.

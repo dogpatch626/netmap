@@ -372,6 +372,59 @@ export function hostAllowed(header) {
     || name === os.hostname().toLowerCase() || ALLOWED_HOSTS.includes(name);
 }
 
+// ---- mDNS: answer "<NETMAP_HOSTNAME>.local" with this machine's LAN address, so http://netmap.local works ----
+// Plain dgram, no dependency. Linux hosts usually run avahi on 5353 too; reuseAddr lets both listen.
+// ponytail: answers A queries by multicast only (no unicast/legacy replies, no name-conflict probing).
+const MDNS_NAME = `${(process.env.NETMAP_HOSTNAME ?? 'netmap').toLowerCase()}.local`;
+
+export function mdnsQuestions(buf) {
+  if (buf.length < 12 || buf[2] & 0x80) return []; // too short, or a response (QR bit) rather than a query
+  const out = [];
+  let off = 12;
+  for (let q = buf.readUInt16BE(4); q > 0; q--) {
+    const labels = [];
+    while (off < buf.length && buf[off] !== 0) {
+      if ((buf[off] & 0xc0) === 0xc0) return out; // name compression inside questions is rare; stop there
+      labels.push(buf.toString('utf8', off + 1, off + 1 + buf[off]));
+      off += buf[off] + 1;
+    }
+    off += 1;
+    if (off + 4 > buf.length) return out;
+    out.push({ name: labels.join('.').toLowerCase(), type: buf.readUInt16BE(off) });
+    off += 4;
+  }
+  return out;
+}
+
+export function mdnsAnswer(name, ip) {
+  const head = Buffer.alloc(12);
+  head.writeUInt16BE(0x8400, 2); // response + authoritative
+  head.writeUInt16BE(1, 6); // one answer
+  const labels = name.split('.').flatMap(l => [Buffer.from([Buffer.byteLength(l)]), Buffer.from(l)]);
+  const rr = Buffer.alloc(10);
+  rr.writeUInt16BE(1, 0); // A
+  rr.writeUInt16BE(0x8001, 2); // IN, cache-flush (we own this name)
+  rr.writeUInt32BE(120, 4); // TTL seconds
+  rr.writeUInt16BE(4, 8);
+  return Buffer.concat([head, ...labels, Buffer.from([0]), rr, Buffer.from(ip.split('.').map(Number))]);
+}
+
+async function startMdns() {
+  const home = current ?? (current = await lan());
+  if (!home) return;
+  const s = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  const answer = () => s.send(mdnsAnswer(MDNS_NAME, (current ?? home).address), 5353, '224.0.0.251');
+  s.on('error', e => console.warn(`mDNS unavailable (${e.message}); open netmap by IP address instead.`));
+  s.on('message', msg => {
+    if (mdnsQuestions(msg).some(q => q.name === MDNS_NAME && (q.type === 1 || q.type === 255))) answer();
+  });
+  s.bind(5353, () => {
+    try { s.addMembership('224.0.0.251', home.address); s.setMulticastInterface(home.address); } catch {}
+    answer(); // announce once so caches pick the name up straight away
+    console.log(`also at http://${MDNS_NAME}${PORT === 80 ? '' : `:${PORT}`}`);
+  });
+}
+
 const DIST = fileURLToPath(new URL('./dist/', import.meta.url));
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
 async function serveStatic(req, res) {
@@ -424,6 +477,13 @@ if (isMain && process.argv.includes('--test')) {
     [{ app: null, pid: null, host: '172.17.0.1', port: 5555 }, { app: null, pid: null, host: '10.0.0.9', port: 6000 }]);
   assert.ok(isPiholeAuth('{"session":{"valid":false,"totp":false,"sid":null,"validity":-1,"message":"no SID provided"},"took":1e-5}'));
   assert.ok(!isPiholeAuth('{"error":"unauthorized"}') && !isPiholeAuth('<html>login</html>'));
+  // a real query for netmap.local (type A, QU bit set) as macOS sends it
+  const query = Buffer.from('000000000001000000000000066e65746d6170056c6f63616c0000018001', 'hex');
+  assert.deepStrictEqual(mdnsQuestions(query), [{ name: 'netmap.local', type: 1 }]);
+  const ans = mdnsAnswer('netmap.local', '192.168.1.50');
+  assert.deepStrictEqual(mdnsQuestions(ans), []); // our answer is a response, never mistaken for a query
+  assert.strictEqual(ans.subarray(-4).join('.'), '192.168.1.50');
+  assert.strictEqual(ans.readUInt16BE(6), 1);
   assert.strictEqual(clampMask('255.255.0.0'), '255.255.255.0');
   assert.strictEqual(counterRate(500, 2 ** 32 - 500, 1), 1000); // 32-bit wrap
   console.log('ok');
@@ -431,5 +491,9 @@ if (isMain && process.argv.includes('--test')) {
   http.createServer((req, res) =>
     !hostAllowed(req.headers.host) ? res.writeHead(403).end('Host not allowed. Open netmap by IP address, or add this name to ALLOWED_HOSTS.')
       : req.url.startsWith('/api/graph') ? api(req, res) : req.url.startsWith('/api/live') ? live(req, res) : serveStatic(req, res))
-    .listen(PORT, HOST, () => console.log(`http://${HOST}:${PORT}`));
+    .listen(PORT, HOST, () => {
+      console.log(`http://${HOST}:${PORT}`);
+      // Only advertise the name when other devices can actually connect. NETMAP_HOSTNAME= (empty) turns it off.
+      if (process.env.NETMAP_HOSTNAME !== '' && !/^(127\.|localhost$|::1$)/.test(HOST)) startMdns();
+    });
 }
