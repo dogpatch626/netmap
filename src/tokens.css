@@ -1,22 +1,22 @@
 /*
  * Dark version of the Music Online design language (its src/styles/tokens.css).
  * Same role names and recipes, so the two stay comparable token for token; only the values flip.
- * Kept to the roles netmap uses.
+ * Kept to the roles netmap uses. Surfaces are neutral black and grey; the blue edge is the only tint.
  */
 :root {
   color-scheme: dark;
 
   /* Background (also the 3D scene's clear colour and fog) */
-  --bg-deep: #101418;
+  --bg-deep: #000;
 
   /* Accent */
   --accent: hsl(200, 100%, 58%);
 
   /* Text */
-  --text-primary: hsl(210, 15%, 88%);
-  --text-secondary: hsl(210, 8%, 64%);
-  --text-muted: hsl(210, 6%, 47%);
-  --ink-control: #b5c3cf;
+  --text-primary: hsl(0, 0%, 90%);
+  --text-secondary: hsl(0, 0%, 63%);
+  --text-muted: hsl(0, 0%, 46%);
+  --ink-control: #c2c2c2;
 
   /* Edge: the blue rim on buttons, chips and badges */
   --edge: #3f9cc2;
@@ -27,29 +27,29 @@
   --danger-ink: #ff8a8c;
 
   /* Pill: grey gradient buttons with a blue edge, darkened */
-  --pill-top: #3a4148;
-  --pill-bottom: #262b31;
-  --pill-hover-top: #48515a;
-  --pill-hover-bottom: #2f353c;
-  --pill-text: #c8d4de;
+  --pill-top: #333;
+  --pill-bottom: #1c1c1c;
+  --pill-hover-top: #424242;
+  --pill-hover-bottom: #262626;
+  --pill-text: #d4d4d4;
   --pill: linear-gradient(180deg, var(--pill-top) 0%, var(--pill-bottom) 100%);
   --pill-hover: linear-gradient(180deg, var(--pill-hover-top) 0%, var(--pill-hover-bottom) 100%);
 
   /* Small round controls (close) and the resting chip */
-  --control-fill: rgba(40, 46, 53, 0.85);
+  --control-fill: rgba(30, 30, 30, 0.9);
   --chip-fill: rgba(255, 255, 255, 0.05);
   --chip-edge: rgba(255, 255, 255, 0.1);
 
   /* Glass, folder: the side panel and detail card */
-  --glass-folder-fill: rgba(28, 34, 41, 0.62);
+  --glass-folder-fill: rgba(16, 16, 16, 0.72);
   --glass-folder-blur: blur(16px);
   --glass-folder-edge: rgba(255, 255, 255, 0.09);
   --glass-folder-shadow:
-    0 6px 20px rgba(0, 0, 0, 0.35),
+    0 6px 20px rgba(0, 0, 0, 0.6),
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
 
   /* Glass, bar: the footer */
-  --glass-bar-fill: rgba(16, 20, 24, 0.78);
+  --glass-bar-fill: rgba(8, 8, 8, 0.85);
   --glass-bar-blur: blur(10px);
 
   /* Typography */
