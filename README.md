@@ -13,7 +13,7 @@ npm test                     # parser self-check
 npm run typecheck
 ```
 
-Hover a node to light up its connections. Click a node or a list row to fly the camera to it. Search filters by name, IP or MAC.
+The top band is a flat map: Internet, router, then your devices, with links that thicken with live traffic and a badge on devices that stop responding. Below it, every metric and every device gets one swimlane on a shared time axis (60 s, 10 min or 24 h); hover anywhere to read all of them at that moment. Click a device on the map or its lane for details, or search by name, IP or MAC. The 3D view is still there behind the Map / 3D toggle.
 
 ## Docker
 
@@ -36,11 +36,11 @@ Then open `http://<that-box's-IP>:3000` from any device on your Wi-Fi.
 
 1. `server.mjs` finds your LAN (the interface holding the default gateway) and sends one UDP packet to every address in its subnet (subnets bigger than /22 sweep only the /24 around you). That makes the OS ARP-resolve each address, so devices that ignore ping still show up. No root needed.
 2. It reads `arp -a` and finds the gateway (`route -n get default` on macOS, `ip route` on Linux), then returns the graph from `/api/graph`.
-3. `src/App.tsx` renders it with three.js and a React HUD. The look is a dark version of the Music Online design language: `src/tokens.css` keeps the same token names as Music Online's `src/styles/tokens.css`.
+3. `src/Topology.tsx` draws the map as SVG, `src/Lanes.tsx` the swimlanes, and `src/Graph3D.tsx` the optional 3D view (three.js). The look is a dark version of the Music Online design language: `src/tokens.css` keeps the same token names as Music Online's `src/styles/tokens.css`.
 
 ## Live stats
 
-`/api/live` streams one sample a second (Server-Sent Events) while a page is open; sampling stops when the last tab closes.
+Sampling starts when the first page opens and then keeps going, one sample a second. `/api/live` streams the latest sample (Server-Sent Events), and `/api/history?range=60s|10m|24h` returns the series averaged into 1 s, 10 s or 1 min buckets. History lives in memory, so it starts empty after a restart. The connection list and Pi-hole stats are only fetched while a page is open.
 
 | Metric | Source |
 | --- | --- |

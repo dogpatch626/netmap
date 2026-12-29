@@ -1,28 +1,19 @@
 import { useState, type PointerEvent } from 'react';
-import { useSamples, WINDOW, type Connection, type Pihole, type Sample } from './live';
+import { C, count, ms } from './format';
+import { useLatest, WINDOW, type Connection } from './live';
 
 type Series = { name: string; color: string; values: (number | null)[] };
-
-// Validated with the dataviz palette checker against the black panel (#0b0b0b): lightness band, CVD and contrast pass.
-// Hues follow the entity: router = the router's yellow, internet = the internet node's pink.
-const C = { down: '#2b8fc0', up: '#d9701f', router: '#b08a0a', internet: '#d9488f' };
-
-export const bits = (b: number | null) => {
-  if (b == null) return '–';
-  const v = b * 8;
-  return v < 1e3 ? `${v.toFixed(0)} b/s` : v < 1e6 ? `${(v / 1e3).toFixed(1)} kb/s` : `${(v / 1e6).toFixed(1)} Mb/s`;
-};
-const ms = (v: number | null) => (v == null ? 'no reply' : `${v < 10 ? v.toFixed(1) : v.toFixed(0)} ms`);
 const niceMax = (v: number) => {
   const p = 10 ** Math.floor(Math.log10(v));
   return [1, 2, 5, 10].map(m => m * p).find(m => m >= v)!;
 };
 
+
 const W = 300, H = 96, PAD = { l: 44, r: 6, t: 6, b: 6 };
 
 const secondsAgo = (ms: number) => `${Math.round(ms / 1000)}s ago`;
 
-function LineChart({ title, series, times, format, legend = series.length > 1, slots = WINDOW, floor, when = secondsAgo, span = `last ${WINDOW} seconds` }: {
+export function LineChart({ title, series, times, format, legend = series.length > 1, slots = WINDOW, floor, when = secondsAgo, span = `last ${WINDOW} seconds` }: {
   title: string; series: Series[]; times: number[]; format: (v: number | null) => string; legend?: boolean;
   slots?: number; floor?: number; when?: (msAgo: number) => string; span?: string;
 }) {
@@ -85,100 +76,61 @@ function LineChart({ title, series, times, format, legend = series.length > 1, s
   );
 }
 
-const col = <K extends keyof Sample>(s: Sample[], k: K) => s.map(x => x[k]);
-
-export function Stats() {
-  const s = useSamples();
-  const times = s.map(x => x.t);
-  const conns = s.at(-1)?.conns;
-  const hasWan = s.some(x => x.wanRx != null);
-  return (
-    <section className="glass stats" aria-label="Live stats">
-      {hasWan ? (
-        <LineChart title="Whole home internet" times={times} format={bits} series={[
-          { name: 'Download', color: C.down, values: col(s, 'wanRx') },
-          { name: 'Upload', color: C.up, values: col(s, 'wanTx') },
-        ]} />
-      ) : s.length > 0 && <p className="sub">Looking for your router's traffic counters (UPnP)… this can take up to a minute.</p>}
-      <LineChart title="This computer's traffic" times={times} format={bits} series={[
-        { name: 'Download', color: C.down, values: col(s, 'rx') },
-        { name: 'Upload', color: C.up, values: col(s, 'tx') },
-      ]} />
-      <LineChart title="Ping" times={times} format={ms} series={[
-        { name: 'Router', color: C.router, values: col(s, 'router') },
-        { name: 'Internet', color: C.internet, values: col(s, 'internet') },
-      ]} />
-      <Connections count={conns} list={s.at(-1)?.connections ?? null} />
-      {!s.length && <p className="sub">Connecting to live stats…</p>}
-    </section>
-  );
-}
-
-export function DevicePing({ ip, router }: { ip: string; router: boolean }) {
-  const s = useSamples();
-  const values = s.map(x => (router ? x.router : x.devices[ip] ?? null));
-  return (
-    <LineChart title="Ping" times={s.map(x => x.t)} format={ms} legend={false}
-      series={[{ name: 'Ping', color: router ? C.router : C.down, values }]} />
-  );
-}
-
 const SERVICES: Record<number, string> = {
   22: 'SSH', 53: 'DNS', 80: 'HTTP', 443: 'HTTPS', 587: 'Mail', 993: 'Mail', 3478: 'Calls (STUN)',
   5223: 'Apple push', 5228: 'Google push', 8080: 'HTTP', 8443: 'HTTPS',
 };
 
-function Connections({ count, list }: { count: number | null | undefined; list: Connection[] | null }) {
-  const [open, setOpen] = useState(false);
+export function ConnectionsPanel() {
+  const list = useLatest()?.connections ?? null;
   const byApp = new Map<string, Connection[]>();
   for (const c of list ?? []) {
     const app = c.app ?? 'Unknown app';
     byApp.set(app, [...(byApp.get(app) ?? []), c]);
   }
+  const total = list?.reduce((n, c) => n + c.count, 0);
   return (
-    <div className="conns">
-      <button className="tile" aria-expanded={open} onClick={() => setOpen(!open)} disabled={!list?.length}>
-        <span className="tile-value">{count ?? '–'}</span>
-        <span className="tile-label">open connections on this computer</span>
-        {!!list?.length && <span className="tile-toggle">{open ? 'Hide' : 'Show'}</span>}
-      </button>
-      {open && (
-        <ul className="conn-list">
-          {[...byApp].map(([app, conns]) => (
-            <li key={app}>
-              <h3 className="conn-app">{app}<span className="sub">{conns.reduce((n, c) => n + c.count, 0)}</span></h3>
-              <ul>
-                {conns.map(c => (
-                  <li key={`${c.host}:${c.port}`} className="conn">
-                    <span className="conn-host" title={c.host}>{c.name ?? c.host}</span>
-                    <span className="sub">
-                      {[c.local && 'On your network', SERVICES[c.port] ?? `Port ${c.port}`, c.count > 1 && `${c.count} connections`].filter(Boolean).join(' · ')}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+    <section className="card side-card conns" aria-label="Open connections">
+      <div className="card-title">
+        <span className="label">Open connections</span>
+        {list && <span className="sub">{total} across {byApp.size} apps</span>}
+      </div>
+      {!list && <p className="sub">Listing connections…</p>}
+      <ul className="conn-list">
+        {[...byApp].map(([app, conns]) => (
+          <li key={app}>
+            <h3 className="conn-app">{app}<span className="sub">{conns.reduce((n, c) => n + c.count, 0)}</span></h3>
+            <ul>
+              {conns.map(c => (
+                <li key={`${c.host}:${c.port}`} className="conn">
+                  <span className="conn-host" title={c.host}>{c.name ?? c.host}</span>
+                  <span className="sub">
+                    {[c.local && 'On your network', SERVICES[c.port] ?? `Port ${c.port}`, c.count > 1 && `${c.count} connections`].filter(Boolean).join(' · ')}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
-const count = (n: number | null | undefined) => (n == null ? '–' : n.toLocaleString());
 const hoursAgo = (msAgo: number) => {
   const m = Math.round(msAgo / 60000);
   return m < 60 ? `${m} min ago` : `${Math.floor(m / 60)}h ${m % 60}m ago`;
 };
 
 export function PiholePanel() {
-  const p = useSamples().at(-1)?.pihole as Pihole | null | undefined;
+  const p = useLatest()?.pihole;
   if (!p) return null;
   return (
-    <section className="glass stats" aria-label="Pi-hole">
-      <div className="chart-head">
-        <span className="chart-title">Pi-hole</span>
-        <a className="chart-when" href={p.admin} target="_blank" rel="noreferrer">Open admin</a>
+    <section className="card side-card" aria-label="Pi-hole">
+      <div className="card-title">
+        <span className="label">Pi-hole</span>
+        {p.status === 'ok' && <span className={p.blocking === 'enabled' ? 'sub ok' : 'sub bad'}>Blocking {p.blocking === 'enabled' ? 'on' : 'off'}</span>}
+        <a className="sub link" href={p.admin} target="_blank" rel="noreferrer">Open admin</a>
       </div>
       {p.status === 'needs-password' && (
         <p className="sub">Found a Pi-hole at {p.host}. To see its stats, set PIHOLE_PASSWORD on the netmap server
@@ -188,7 +140,6 @@ export function PiholePanel() {
       {p.status === 'ok' && (
         <>
           <dl className="pi-stats">
-            <div><dt>Blocking</dt><dd>{p.blocking === 'enabled' ? 'On' : 'Off'}</dd></div>
             <div><dt>Queries today</dt><dd>{count(p.total)}</dd></div>
             <div><dt>Blocked</dt><dd>{count(p.blocked)} <span className="sub-inline">{p.percent.toFixed(1)}%</span></dd></div>
             <div><dt>On blocklists</dt><dd>{count(p.listed)}</dd></div>

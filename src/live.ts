@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 // One sample per second from /api/live. Rates are bytes/s, pings are ms; null = no data / no reply.
 export type Sample = {
@@ -64,3 +64,23 @@ export const useSilent = () => useSyncExternalStore(subscribe, () => {
   const d = samples.at(-1)?.devices ?? {};
   return Object.keys(d).filter(ip => d[ip] === null).sort().join(',');
 });
+
+export const useLatest = () => useSyncExternalStore(subscribe, () => samples.at(-1));
+
+// ---- History from the server: numeric series averaged per bucket, keyed like the Sample fields ----
+// Device pings are keyed `dev:<ip>`. A null value means no data, or no ping reply in that bucket.
+export type Range = '60s' | '10m' | '24h';
+export type History = { step: number; max: number; points: ({ t: number } & Record<string, number | null>)[] };
+const REFRESH: Record<Range, number> = { '60s': 1000, '10m': 10_000, '24h': 60_000 };
+
+export function useHistory(range: Range) {
+  const [data, setData] = useState<History>();
+  useEffect(() => {
+    let alive = true;
+    const load = () => fetch(`/api/history?range=${range}`).then(r => r.json()).then(d => { if (alive) setData(d); }, () => {});
+    load();
+    const id = setInterval(load, REFRESH[range]);
+    return () => { alive = false; clearInterval(id); };
+  }, [range]);
+  return data;
+}
