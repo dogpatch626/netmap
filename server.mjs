@@ -364,11 +364,12 @@ export function live(req, res) {
 }
 
 // Blocks DNS rebinding: a web page on someone else's domain can't point that name at this server and read your
-// device list. Plain IPs, localhost, *.local and this machine's hostname are allowed; add more with ALLOWED_HOSTS.
+// device list. Plain IPs, localhost and *.localhost (always this machine), *.local and this machine's hostname are
+// allowed; add more with ALLOWED_HOSTS.
 const ALLOWED_HOSTS = (process.env.ALLOWED_HOSTS ?? '').toLowerCase().split(',').filter(Boolean);
 export function hostAllowed(header) {
   const name = (header ?? '').toLowerCase().replace(/:\d+$/, '').replace(/^\[(.*)\]$/, '$1');
-  return net.isIP(name) > 0 || name === 'localhost' || name.endsWith('.local')
+  return net.isIP(name) > 0 || name === 'localhost' || name.endsWith('.localhost') || name.endsWith('.local')
     || name === os.hostname().toLowerCase() || ALLOWED_HOSTS.includes(name);
 }
 
@@ -410,8 +411,8 @@ if (isMain && process.argv.includes('--test')) {
   assert.deepStrictEqual([hosts.length, hosts[0], hosts.at(-1)], [254, '192.168.1.1', '192.168.1.254']);
   const h22 = subnetHosts('10.0.5.7', '255.255.252.0');
   assert.deepStrictEqual([h22.length, h22[0], h22.at(-1)], [1022, '10.0.4.1', '10.0.7.254']);
-  assert.ok(hostAllowed('192.168.1.20:3000') && hostAllowed('[::1]:3000') && hostAllowed('localhost:5173') && hostAllowed('pi.local'));
-  assert.ok(!hostAllowed('evil.example.com') && !hostAllowed('192.168.1.20.nip.io') && !hostAllowed(undefined));
+  assert.ok(hostAllowed('192.168.1.20:3000') && hostAllowed('[::1]:3000') && hostAllowed('localhost:5173') && hostAllowed('pi.local') && hostAllowed('netmap.localhost:3000'));
+  assert.ok(!hostAllowed('evil.example.com') && !hostAllowed('192.168.1.20.nip.io') && !hostAllowed('localhost.evil.com') && !hostAllowed(undefined));
   const lsof = parseLsof('COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n'
     + 'Google\\x20Chrome 3384 me 24u IPv4 0xdb 0t0 TCP 192.168.1.50:54534->142.250.1.1:443 (ESTABLISHED)\n'
     + 'Google\\x20Chrome 3384 me 25u IPv4 0xdc 0t0 TCP 192.168.1.50:54535->142.250.1.1:443 (ESTABLISHED)\n'
@@ -431,5 +432,5 @@ if (isMain && process.argv.includes('--test')) {
   http.createServer((req, res) =>
     !hostAllowed(req.headers.host) ? res.writeHead(403).end('Host not allowed. Open netmap by IP address, or add this name to ALLOWED_HOSTS.')
       : req.url.startsWith('/api/graph') ? api(req, res) : req.url.startsWith('/api/live') ? live(req, res) : serveStatic(req, res))
-    .listen(PORT, HOST, () => console.log(`http://${HOST}:${PORT}`));
+    .listen(PORT, HOST, () => console.log(`http://netmap.localhost${PORT === 80 ? '' : `:${PORT}`}  (or http://${HOST}:${PORT})`));
 }
