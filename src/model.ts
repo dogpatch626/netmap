@@ -1,5 +1,7 @@
-export type Kind = 'internet' | 'gateway' | 'this machine' | 'device';
-export type Node = { id: string; kind: Kind; name?: string | null; ip?: string; mac?: string; pihole?: boolean; x?: number; y?: number; z?: number };
+import type { GraphNode, Kind } from '../shared/types.ts';
+export type { Kind };
+// The 3D view's force layout adds positions to nodes and swaps link ends for node objects.
+export type Node = GraphNode & { x?: number; y?: number; z?: number };
 export type Link = { source: string | Node; target: string | Node };
 export type Graph = { nodes: Node[]; links: Link[]; scannedAt: string };
 

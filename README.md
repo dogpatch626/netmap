@@ -10,7 +10,7 @@ npm run dev                  # http://netmap.localhost:5173, scanner runs inside
 npm run build && npm start   # http://netmap.localhost:3000, this machine only
 PORT=80 npm start            # http://netmap.localhost, no port (macOS allows this without sudo)
 HOST=0.0.0.0 npm start       # reachable from other devices on your LAN
-npm test                     # parser self-check
+npm test                     # node:test suite (parsers, routes, Pi-hole client)
 npm run typecheck
 ```
 
@@ -35,7 +35,7 @@ Then open `http://<that-box's-IP>:3000` from any device on your Wi-Fi.
 
 ## How it works
 
-1. `server.mjs` finds your LAN (the interface holding the default gateway) and sends one UDP packet to every address in its subnet (subnets bigger than /22 sweep only the /24 around you). That makes the OS ARP-resolve each address, so devices that ignore ping still show up. No root needed.
+1. The server finds your LAN (the interface holding the default gateway) and sends one UDP packet to every address in its subnet (subnets bigger than /22 sweep only the /24 around you). That makes the OS ARP-resolve each address, so devices that ignore ping still show up. No root needed.
 2. It reads `arp -a` and finds the gateway (`route -n get default` on macOS, `ip route` on Linux), then returns the graph from `/api/graph`.
 3. `src/Topology.tsx` draws the map as SVG, `src/Lanes.tsx` the swimlanes, and `src/Graph3D.tsx` the optional 3D view (three.js). The look is a dark version of the Music Online design language: `src/tokens.css` keeps the same token names as Music Online's `src/styles/tokens.css`.
 
@@ -56,10 +56,26 @@ Sampling starts when the first page opens and then keeps going, one sample a sec
 
 netmap looks for a Pi-hole (v6) on every device it finds, including the machine it runs on, on ports 80 and 8080. It needs no configuration to find one. To show stats (queries, percent blocked, blocklist size, a 24-hour chart, most blocked domains), give the server a password:
 
-- **Locally:** put `PIHOLE_PASSWORD=...` in a `.env` file next to `server.mjs` (gitignored), or export it.
+- **Locally:** put `PIHOLE_PASSWORD=...` in a `.env` file in the project root (gitignored), or export it.
 - **Docker:** set `PIHOLE_PASSWORD` in `compose.yaml`.
 
 Use an **app password** (Pi-hole → Settings → Web interface / API) rather than your admin password. The password stays on the server; the browser only sees the numbers. For a Pi-hole on another port, set `PIHOLE_URL`. Pi-hole v5 isn't supported.
+
+## Server layout
+
+The server is [Fastify](https://fastify.dev) in TypeScript. Node 24 runs `.ts` files directly, so there's no build step for it. Types shared with the UI live in `shared/types.ts`.
+
+| Path | What it does |
+| --- | --- |
+| `server/index.ts` | Entry point: loads config, listens, shuts down cleanly on SIGINT/SIGTERM |
+| `server/app.ts` | Routes (`/api/graph`, `/api/live`, `/api/history`, `/api/health`), Host check, security headers, the built UI |
+| `server/config.ts` | Environment variables, validated at startup |
+| `server/monitor.ts` | Scanned graph, the once-a-second sampler, history |
+| `server/net/` | LAN discovery and scan, traffic counters, ping, connections, UPnP |
+| `server/pihole.ts` | Pi-hole detection and API client |
+| `test/` | `node:test` suites; routes are tested in-process with `app.inject()` |
+
+In development, `vite.config.ts` mounts the same Fastify app inside Vite's dev server, so `npm run dev` is still one process.
 
 ## Limits
 
