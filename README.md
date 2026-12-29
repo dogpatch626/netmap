@@ -51,6 +51,15 @@ Then open `http://<that-box's-IP>:3000` from any device on your Wi-Fi.
 | Whole home download / upload | the router's UPnP byte counters (`WANCommonInterfaceConfig`), found by SSDP, or by a one-off port scan of the router if multicast is blocked |
 
 
+## Pi-hole
+
+netmap looks for a Pi-hole (v6) on every device it finds, including the machine it runs on, on ports 80 and 8080. It needs no configuration to find one. To show stats (queries, percent blocked, blocklist size, a 24-hour chart, most blocked domains), give the server a password:
+
+- **Locally:** put `PIHOLE_PASSWORD=...` in a `.env` file next to `server.mjs` (gitignored), or export it.
+- **Docker:** set `PIHOLE_PASSWORD` in `compose.yaml`.
+
+Use an **app password** (Pi-hole → Settings → Web interface / API) rather than your admin password. The password stays on the server; the browser only sees the numbers. For a Pi-hole on another port, set `PIHOLE_URL`. Pi-hole v5 isn't supported.
+
 ## Limits
 
 - Every device is drawn connected straight to the gateway. The real wiring (switches, mesh APs) needs SNMP or LLDP.
