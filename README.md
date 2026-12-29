@@ -1,0 +1,57 @@
+<img src="assets/icon.svg" width="64" height="64" alt="">
+
+# netmap
+
+A 3D map of your home network, served locally. Built with React, Vite and [react-force-graph-3d](https://github.com/vasturiano/react-force-graph).
+
+```sh
+npm install
+npm run dev                  # http://localhost:5173, scanner runs inside Vite
+npm run build && npm start   # http://127.0.0.1:3000, this machine only
+HOST=0.0.0.0 npm start       # reachable from other devices on your LAN
+npm test                     # parser self-check
+npm run typecheck
+```
+
+Hover a node to light up its connections. Click a node or a list row to fly the camera to it. Search filters by name, IP or MAC.
+
+## Docker
+
+Run it on any always-on Linux box on your home network (Raspberry Pi, NAS, home server):
+
+```sh
+git clone <this repo> netmap && cd netmap
+docker compose up -d --build
+```
+
+Then open `http://<that-box's-IP>:3000` from any device on your Wi-Fi.
+
+- **Host networking is required** (`network_mode: host` in `compose.yaml`). The container has to be on your LAN to scan it.
+- **Linux only.** Docker Desktop on macOS and Windows runs containers inside a VM that can't see your LAN properly. On a Mac, run `npm start` instead.
+- **No setup per network.** It finds the LAN from the default route and uses that interface's real subnet, so `docker0`, `tailscale0` and VPN tunnels are ignored.
+- **Anyone on your network can open the page** (there's no login). Your router keeps it off the internet unless you forward port 3000. Set `HOST: 127.0.0.1` in `compose.yaml` to limit it to the Docker host.
+- **Whole-home traffic** shows up if your router has UPnP on. Discovery can take up to a minute after the page first opens.
+
+## How it works
+
+1. `server.mjs` finds your LAN (the interface holding the default gateway) and sends one UDP packet to every address in its subnet (subnets bigger than /22 sweep only the /24 around you). That makes the OS ARP-resolve each address, so devices that ignore ping still show up. No root needed.
+2. It reads `arp -a` and finds the gateway (`route -n get default` on macOS, `ip route` on Linux), then returns the graph from `/api/graph`.
+3. `src/App.tsx` renders it with three.js and a React HUD. The look is a dark version of the Music Online design language: `src/tokens.css` keeps the same token names as Music Online's `src/styles/tokens.css`.
+
+## Live stats
+
+`/api/live` streams one sample a second (Server-Sent Events) while a page is open; sampling stops when the last tab closes.
+
+| Metric | Source |
+| --- | --- |
+| This computer's download / upload | interface byte counters (`netstat -ib` on macOS, `/proc/net/dev` on Linux) |
+| Router and internet ping | `ping` every 2s; internet target is `1.1.1.1`, override with `PING_TARGET` |
+| Device status and ping | `ping` each scanned device every 5s; "Not responding" = no reply (asleep, gone, or blocks ping) |
+| Open connections | `ESTABLISHED` lines in `netstat -an` |
+| Whole home download / upload | the router's UPnP byte counters (`WANCommonInterfaceConfig`), found by SSDP, or by a one-off port scan of the router if multicast is blocked |
+
+
+## Limits
+
+- Every device is drawn connected straight to the gateway. The real wiring (switches, mesh APs) needs SNMP or LLDP.
+- Phones often use randomized MAC addresses.

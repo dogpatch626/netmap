@@ -1,0 +1,17 @@
+services:
+  netmap:
+    build: .
+    image: netmap
+    # Required. The container has to sit on your home network to scan it; Docker's default
+    # bridge network would only show the container itself.
+    network_mode: host
+    restart: unless-stopped
+    # Least privilege: the only capability kept is NET_RAW, for ping.
+    cap_drop: [ALL]
+    cap_add: [NET_RAW]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    environment:
+      PORT: 3000
+      # HOST: 127.0.0.1      # only the Docker host itself can open the page
+      # PING_TARGET: 9.9.9.9 # internet latency target (default 1.1.1.1)
