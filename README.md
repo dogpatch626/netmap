@@ -6,8 +6,9 @@ A 3D map of your home network, served locally. Built with React, Vite and [react
 
 ```sh
 npm install
-npm run dev                  # http://localhost:5173, scanner runs inside Vite
-npm run build && npm start   # http://127.0.0.1:3000, this machine only
+npm run dev                  # http://netmap.localhost:5173, scanner runs inside Vite
+npm run build && npm start   # http://netmap.localhost:3000, this machine only
+PORT=80 npm start            # http://netmap.localhost, no port (macOS allows this without sudo)
 HOST=0.0.0.0 npm start       # reachable from other devices on your LAN
 npm test                     # parser self-check
 npm run typecheck
