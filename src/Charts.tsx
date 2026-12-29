@@ -1,5 +1,5 @@
 import { useState, type PointerEvent } from 'react';
-import { useSamples, WINDOW, type Connection, type Sample } from './live';
+import { useSamples, WINDOW, type Connection, type Pihole, type Sample } from './live';
 
 type Series = { name: string; color: string; values: (number | null)[] };
 
@@ -20,14 +20,17 @@ const niceMax = (v: number) => {
 
 const W = 300, H = 96, PAD = { l: 44, r: 6, t: 6, b: 6 };
 
-function LineChart({ title, series, times, format, legend = series.length > 1 }: {
+const secondsAgo = (ms: number) => `${Math.round(ms / 1000)}s ago`;
+
+function LineChart({ title, series, times, format, legend = series.length > 1, slots = WINDOW, floor, when = secondsAgo, span = `last ${WINDOW} seconds` }: {
   title: string; series: Series[]; times: number[]; format: (v: number | null) => string; legend?: boolean;
+  slots?: number; floor?: number; when?: (msAgo: number) => string; span?: string;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const nums = series.flatMap(s => s.values).filter((v): v is number => v != null);
-  const max = niceMax(Math.max(1e-9, ...nums, format === ms ? 5 : 125)); // floor: 5 ms / 1 kb/s so idle noise stays flat
-  const offset = WINDOW - times.length; // newest sample sits on the right edge
-  const x = (i: number) => PAD.l + ((offset + i) / (WINDOW - 1)) * (W - PAD.l - PAD.r);
+  const max = niceMax(Math.max(1e-9, ...nums, floor ?? (format === ms ? 5 : 125))); // floor: 5 ms / 1 kb/s so idle noise stays flat
+  const offset = slots - times.length; // newest sample sits on the right edge
+  const x = (i: number) => PAD.l + ((offset + i) / (slots - 1)) * (W - PAD.l - PAD.r);
   const y = (v: number) => PAD.t + (1 - v / max) * (H - PAD.t - PAD.b);
   const path = (vals: (number | null)[]) =>
     vals.reduce((d, v, i) => (v == null ? d : d + `${d && vals[i - 1] != null ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`), '');
@@ -35,7 +38,7 @@ function LineChart({ title, series, times, format, legend = series.length > 1 }:
   const onMove = (e: PointerEvent<SVGRectElement>) => {
     const box = e.currentTarget.ownerSVGElement!.getBoundingClientRect();
     const px = ((e.clientX - box.left) / box.width) * W;
-    const i = Math.round(((px - PAD.l) / (W - PAD.l - PAD.r)) * (WINDOW - 1)) - offset;
+    const i = Math.round(((px - PAD.l) / (W - PAD.l - PAD.r)) * (slots - 1)) - offset;
     setHover(i >= 0 && i < times.length ? i : null);
   };
   const latest = times.length - 1;
@@ -46,7 +49,7 @@ function LineChart({ title, series, times, format, legend = series.length > 1 }:
     <figure className="chart">
       <figcaption className="chart-head">
         <span className="chart-title">{title}</span>
-        {hover != null && <span className="chart-when">{Math.round((times[latest] - times[hover]) / 1000)}s ago</span>}
+        {hover != null && <span className="chart-when">{when(times[latest] - times[hover])}</span>}
       </figcaption>
       <ul className={legend ? 'chart-legend' : 'chart-legend single'}>
         {series.map(s => (
@@ -57,7 +60,7 @@ function LineChart({ title, series, times, format, legend = series.length > 1 }:
           </li>
         ))}
       </ul>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${title}, last ${WINDOW} seconds. Now: ${summary}`}>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${title}, ${span}. Now: ${summary}`}>
         {[0, 0.5, 1].map(f => (
           <g key={f}>
             <line className="grid" x1={PAD.l} x2={W - PAD.r} y1={y(max * f)} y2={y(max * f)} />
@@ -159,5 +162,59 @@ function Connections({ count, list }: { count: number | null | undefined; list: 
         </ul>
       )}
     </div>
+  );
+}
+
+const count = (n: number | null | undefined) => (n == null ? '–' : n.toLocaleString());
+const hoursAgo = (msAgo: number) => {
+  const m = Math.round(msAgo / 60000);
+  return m < 60 ? `${m} min ago` : `${Math.floor(m / 60)}h ${m % 60}m ago`;
+};
+
+export function PiholePanel() {
+  const p = useSamples().at(-1)?.pihole as Pihole | null | undefined;
+  if (!p) return null;
+  return (
+    <section className="glass stats" aria-label="Pi-hole">
+      <div className="chart-head">
+        <span className="chart-title">Pi-hole</span>
+        <a className="chart-when" href={p.admin} target="_blank" rel="noreferrer">Open admin</a>
+      </div>
+      {p.status === 'needs-password' && (
+        <p className="sub">Found a Pi-hole at {p.host}. To see its stats, set PIHOLE_PASSWORD on the netmap server
+          (an app password from Pi-hole's Settings → Web interface / API works).</p>
+      )}
+      {p.status === 'error' && <p className="error">{p.message}</p>}
+      {p.status === 'ok' && (
+        <>
+          <dl className="pi-stats">
+            <div><dt>Blocking</dt><dd>{p.blocking === 'enabled' ? 'On' : 'Off'}</dd></div>
+            <div><dt>Queries today</dt><dd>{count(p.total)}</dd></div>
+            <div><dt>Blocked</dt><dd>{count(p.blocked)} <span className="sub-inline">{p.percent.toFixed(1)}%</span></dd></div>
+            <div><dt>On blocklists</dt><dd>{count(p.listed)}</dd></div>
+          </dl>
+          {p.total === 0 ? (
+            <p className="sub">No devices are using it for DNS yet. Set {p.host} as the DNS server in your router's DHCP settings
+              (or on a single device) to start filtering.</p>
+          ) : (
+            <>
+              <LineChart title="Queries, last 24 hours" times={p.history.map(h => h.t)} format={count} slots={144} floor={10}
+                when={hoursAgo} span="last 24 hours" series={[
+                  { name: 'All', color: C.down, values: p.history.map(h => h.total) },
+                  { name: 'Blocked', color: C.up, values: p.history.map(h => h.blocked) },
+                ]} />
+              {p.topBlocked.length > 0 && (
+                <div>
+                  <span className="chart-title">Most blocked</span>
+                  <ul className="pi-top">
+                    {p.topBlocked.map(d => <li key={d.domain}><span className="conn-host">{d.domain}</span><span className="sub">{count(d.count)}</span></li>)}
+                  </ul>
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </section>
   );
 }

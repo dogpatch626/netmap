@@ -12,7 +12,18 @@ export type Sample = {
   internet: number | null;
   devices: Record<string, number | null>;
   connections: Connection[] | null; // refreshed every 3s; null where no tool can list them
+  pihole: Pihole | null; // refreshed every 10s; null when no Pi-hole was found
 };
+
+export type Pihole =
+  | { host: string; admin: string; status: 'needs-password' }
+  | { host: string; admin: string; status: 'error'; message: string }
+  | {
+      host: string; admin: string; status: 'ok'; blocking: string;
+      total: number; blocked: number; percent: number; listed: number | null; clients: number | null;
+      topBlocked: { domain: string; count: number }[];
+      history: { t: number; total: number; blocked: number }[]; // 10-minute buckets, last 24h
+    };
 
 // Established TCP connections leaving this computer, merged per app + host + port.
 export type Connection = {

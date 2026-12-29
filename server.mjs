@@ -12,6 +12,7 @@ import net from 'node:net';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
+try { process.loadEnvFile(); } catch {} // optional ./.env (gitignored), e.g. PIHOLE_PASSWORD
 // 127.0.0.1 = only this machine can open it. HOST=0.0.0.0 to view from other LAN devices (router NAT still keeps it off the internet).
 const HOST = process.env.HOST ?? '127.0.0.1';
 const PORT = Number(process.env.PORT ?? 3000);
@@ -78,6 +79,59 @@ function poke(hosts) {
   });
 }
 
+// ---- Pi-hole (v6 API): found by its unauthenticated /api/auth reply, read with PIHOLE_PASSWORD ----
+// Detection makes no assumptions about where it runs: every device the scan found (including this host) is asked,
+// on 80 and on 8080 (the usual Docker mapping when 80 is taken). Anything else: set PIHOLE_URL.
+export const isPiholeAuth = body => /"session"\s*:\s*\{/.test(body) && /"totp"\s*:/.test(body);
+
+async function findPihole(nodes) {
+  const bases = nodes.filter(n => n.ip).flatMap(n => [`http://${n.ip}`, `http://${n.ip}:8080`]);
+  const hits = await Promise.all(bases.map(b =>
+    fetch(`${b}/api/auth`, { signal: AbortSignal.timeout(1500) }).then(r => r.text()).then(isPiholeAuth, () => false)));
+  return bases.find((b, i) => hits[i]) ?? null;
+}
+
+let piholeUrl = null, sid = null, authBlockedUntil = 0;
+async function piholeGet(path) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!sid) {
+      // A wrong password would otherwise retry every poll; Pi-hole rate-limits logins, so back off a minute.
+      if (Date.now() < authBlockedUntil) throw new Error('Pi-hole rejected the password. Check PIHOLE_PASSWORD.');
+      const j = await fetch(`${piholeUrl}/api/auth`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ password: process.env.PIHOLE_PASSWORD }), signal: AbortSignal.timeout(3000),
+      }).then(r => r.json());
+      if (!j.session?.valid) { authBlockedUntil = Date.now() + 60_000; throw new Error('Pi-hole rejected the password. Check PIHOLE_PASSWORD.'); }
+      sid = j.session.sid;
+    }
+    const r = await fetch(`${piholeUrl}/api${path}`, { headers: { 'x-ftl-sid': sid }, signal: AbortSignal.timeout(3000) });
+    if (r.status === 401) { sid = null; continue; } // session expired: log in again once
+    return r.json();
+  }
+  throw new Error('Pi-hole kept refusing the session.');
+}
+
+let piholeHistory = [];
+async function piholeStats(withHistory) {
+  if (!piholeUrl) return null;
+  const host = new URL(piholeUrl).hostname, admin = `${piholeUrl}/admin/`;
+  if (!process.env.PIHOLE_PASSWORD) return { host, admin, status: 'needs-password' };
+  try {
+    const [sum, blocking, top] = await Promise.all([
+      piholeGet('/stats/summary'), piholeGet('/dns/blocking'), piholeGet('/stats/top_domains?blocked=true&count=5'),
+    ]);
+    if (withHistory) piholeHistory = (await piholeGet('/history')).history.map(h => ({ t: h.timestamp * 1000, total: h.total, blocked: h.blocked }));
+    return {
+      host, admin, status: 'ok', blocking: blocking.blocking,
+      total: sum.queries.total, blocked: sum.queries.blocked, percent: sum.queries.percent_blocked,
+      listed: sum.gravity?.domains_being_blocked ?? null, clients: sum.clients?.active ?? null,
+      topBlocked: top.domains.map(d => ({ domain: d.domain, count: d.count })), history: piholeHistory,
+    };
+  } catch (e) {
+    return { host, admin, status: 'error', message: e.message };
+  }
+}
+
 let current; // the LAN from the latest scan, reused by the live sampler
 async function scan() {
   const home = current = await lan();
@@ -93,6 +147,10 @@ async function scan() {
     if (networkOf(d.ip, home.netmask) !== net || nodes.has(d.ip)) continue;
     nodes.set(d.ip, { id: d.ip, kind: d.ip === home.gw ? 'gateway' : 'device', ...d });
   }
+
+  piholeUrl = process.env.PIHOLE_URL?.replace(/\/$/, '') ?? await findPihole([...nodes.values()]);
+  const piholeNode = piholeUrl && nodes.get(new URL(piholeUrl).hostname);
+  if (piholeNode) piholeNode.pihole = true;
 
   const hub = nodes.has(home.gw) ? home.gw : home.address;
   const links = [...nodes.values()].filter(n => n.id !== hub && n.id !== 'internet').map(n => ({ source: n.id, target: hub }));
@@ -259,7 +317,7 @@ export const counterRate = (cur, prev, dt) => ((cur >= prev ? cur - prev : cur +
 
 const clients = new Set();
 let timer, prev, prevWan, ticks = 0;
-const latest = { router: null, internet: null, devices: {}, connections: null };
+const latest = { router: null, internet: null, devices: {}, connections: null, pihole: null };
 
 async function tick() {
   const home = current ?? (current = await lan());
@@ -270,6 +328,7 @@ async function tick() {
     if (gw) ping(gw).then(ms => { latest.router = ms; });
     ping(INTERNET).then(ms => { latest.internet = ms; });
   }
+  if (ticks % 10 === 0) piholeStats(ticks % 60 === 0).then(p => { latest.pihole = p; });
   if (ticks % 3 === 0) connections(graph).then(list => { latest.connections = list; });
   if (ticks % 5 === 0) {
     for (const n of graph?.nodes ?? []) if (n.kind === 'device') ping(n.ip).then(ms => { latest.devices[n.ip] = ms; });
@@ -363,6 +422,8 @@ if (isMain && process.argv.includes('--test')) {
     [['Google Chrome', '142.250.1.1', 443, 2], ['rapportd', 'fe80::2', 60377, 1]]);
   assert.deepStrictEqual(parseNetstat('tcp 0 0 172.17.0.2:3000 172.17.0.1:5555 ESTABLISHED\ntcp 0 0 ::ffff:10.0.0.2:22 ::ffff:10.0.0.9:6000 ESTABLISHED\ntcp 0 0 0.0.0.0:22 0.0.0.0:* LISTEN'),
     [{ app: null, pid: null, host: '172.17.0.1', port: 5555 }, { app: null, pid: null, host: '10.0.0.9', port: 6000 }]);
+  assert.ok(isPiholeAuth('{"session":{"valid":false,"totp":false,"sid":null,"validity":-1,"message":"no SID provided"},"took":1e-5}'));
+  assert.ok(!isPiholeAuth('{"error":"unauthorized"}') && !isPiholeAuth('<html>login</html>'));
   assert.strictEqual(clampMask('255.255.0.0'), '255.255.255.0');
   assert.strictEqual(counterRate(500, 2 ** 32 - 500, 1), 1000); // 32-bit wrap
   console.log('ok');
