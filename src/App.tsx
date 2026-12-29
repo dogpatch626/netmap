@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ForceGraph3D, { type ForceGraphMethods } from 'react-force-graph-3d';
 import * as THREE from 'three';
 import SpriteText from 'three-spritetext';
-import { DevicePing, Stats } from './Charts';
+import { DevicePing, PiholePanel, Stats } from './Charts';
 import { useSilent } from './live';
 
 type Kind = 'internet' | 'gateway' | 'this machine' | 'device';
-type Node = { id: string; kind: Kind; name?: string | null; ip?: string; mac?: string; x?: number; y?: number; z?: number };
+type Node = { id: string; kind: Kind; name?: string | null; ip?: string; mac?: string; pihole?: boolean; x?: number; y?: number; z?: number };
 type Link = { source: string | Node; target: string | Node };
 type Graph = { nodes: Node[]; links: Link[]; scannedAt: string };
 
@@ -74,7 +74,7 @@ export default function App() {
     const scene = fg.current?.scene();
     if (!scene) return;
     scene.fog = new THREE.Fog(css('--bg-deep'), 250, 1000);
-    const grid = new THREE.GridHelper(2400, 60, '#2a3540', '#1d252d'); // one-off: grid lines, dark ambient room
+    const grid = new THREE.GridHelper(2400, 60, '#262626', '#161616'); // one-off: grid lines, dark ambient room
     grid.position.y = -140;
     scene.add(grid);
     return () => void scene.remove(grid);
@@ -179,7 +179,7 @@ export default function App() {
           showNavInfo={false}
           nodeThreeObject={nodeObject}
           nodeLabel={() => ''}
-          linkColor={l => (linkLit(l) ? css('--edge') : '#232c35')}
+          linkColor={l => (linkLit(l) ? css('--edge') : '#1f1f1f')}
           linkOpacity={0.7}
           linkWidth={l => (focus && [idOf(l.source), idOf(l.target)].includes(focus.id) ? 1.2 : 0.5)}
           linkDirectionalParticles={l => (linkLit(l) ? 3 : 0)}
@@ -223,7 +223,7 @@ export default function App() {
                 <span className="dot" style={{ background: STYLE[n.kind].color, color: STYLE[n.kind].color }} />
                 <span className="row-text">
                   <span className="name">{labelOf(n)}</span>
-                  <span className="sub">{n.ip && silent.has(n.ip) ? 'Not responding' : n.name ? n.ip : STYLE[n.kind].title}</span>
+                  <span className="sub">{n.ip && silent.has(n.ip) ? 'Not responding' : [n.name ? n.ip : STYLE[n.kind].title, n.pihole && 'Pi-hole'].filter(Boolean).join(' · ')}</span>
                 </span>
               </button>
             </li>
@@ -244,6 +244,7 @@ export default function App() {
           <dl>
             {selected.ip && <><dt>IP address</dt><dd>{selected.ip}</dd></>}
             {selected.mac && <><dt>MAC address</dt><dd>{selected.mac}</dd></>}
+            {selected.pihole && <><dt>Runs</dt><dd>Pi-hole</dd></>}
             {selected.ip && selected.kind !== 'this machine' && (
               <><dt>Status</dt><dd>{silent.has(selected.ip) ? 'Not answering ping' : 'Responding'}</dd></>
             )}
@@ -255,6 +256,7 @@ export default function App() {
           {selected.ip && <button className="pill" onClick={() => copy(selected.ip!)}>{copied ? 'Copied' : 'Copy IP address'}</button>}
         </section>
       )}
+      <PiholePanel />
       <Stats />
       </div>
 

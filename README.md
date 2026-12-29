@@ -29,7 +29,7 @@ Then open `http://<that-box's-IP>:3000` from any device on your Wi-Fi.
 - **Host networking is required** (`network_mode: host` in `compose.yaml`). The container has to be on your LAN to scan it.
 - **Linux only.** Docker Desktop on macOS and Windows runs containers inside a VM that can't see your LAN properly. On a Mac, run `npm start` instead.
 - **No setup per network.** It finds the LAN from the default route and uses that interface's real subnet, so `docker0`, `tailscale0` and VPN tunnels are ignored.
-- **Anyone on your network can open the page** (there's no login). Your router keeps it off the internet unless you forward port 3000. Set `HOST: 127.0.0.1` in `compose.yaml` to limit it to the Docker host.
+- **Anyone on your network can open the page** (there's no login), including the device list and which servers the Docker host is connected to. Your router keeps it off the internet unless you forward port 3000. Set `HOST: 127.0.0.1` in `compose.yaml` to limit it to the Docker host.
 - **Whole-home traffic** shows up if your router has UPnP on. Discovery can take up to a minute after the page first opens.
 
 ## How it works
@@ -47,9 +47,18 @@ Then open `http://<that-box's-IP>:3000` from any device on your Wi-Fi.
 | This computer's download / upload | interface byte counters (`netstat -ib` on macOS, `/proc/net/dev` on Linux) |
 | Router and internet ping | `ping` every 2s; internet target is `1.1.1.1`, override with `PING_TARGET` |
 | Device status and ping | `ping` each scanned device every 5s; "Not responding" = no reply (asleep, gone, or blocks ping) |
-| Open connections | `ESTABLISHED` lines in `netstat -an` |
+| Open connections (click the count for the list) | `lsof` (app, host, port; every 3s), falling back to `netstat` (no app names, e.g. in Docker); hostnames via reverse DNS |
 | Whole home download / upload | the router's UPnP byte counters (`WANCommonInterfaceConfig`), found by SSDP, or by a one-off port scan of the router if multicast is blocked |
 
+
+## Pi-hole
+
+netmap looks for a Pi-hole (v6) on every device it finds, including the machine it runs on, on ports 80 and 8080. It needs no configuration to find one. To show stats (queries, percent blocked, blocklist size, a 24-hour chart, most blocked domains), give the server a password:
+
+- **Locally:** put `PIHOLE_PASSWORD=...` in a `.env` file next to `server.mjs` (gitignored), or export it.
+- **Docker:** set `PIHOLE_PASSWORD` in `compose.yaml`.
+
+Use an **app password** (Pi-hole → Settings → Web interface / API) rather than your admin password. The password stays on the server; the browser only sees the numbers. For a Pi-hole on another port, set `PIHOLE_URL`. Pi-hole v5 isn't supported.
 
 ## Limits
 
