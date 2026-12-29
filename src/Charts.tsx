@@ -1,9 +1,9 @@
 import { useState, type PointerEvent } from 'react';
-import { useSamples, WINDOW, type Sample } from './live';
+import { useSamples, WINDOW, type Connection, type Sample } from './live';
 
 type Series = { name: string; color: string; values: (number | null)[] };
 
-// Validated with the dataviz palette checker against the dark panel (#151a20): lightness band, CVD and contrast pass.
+// Validated with the dataviz palette checker against the black panel (#0b0b0b): lightness band, CVD and contrast pass.
 // Hues follow the entity: router = the router's yellow, internet = the internet node's pink.
 const C = { down: '#2b8fc0', up: '#d9701f', router: '#b08a0a', internet: '#d9488f' };
 
@@ -96,7 +96,7 @@ export function Stats() {
           { name: 'Download', color: C.down, values: col(s, 'wanRx') },
           { name: 'Upload', color: C.up, values: col(s, 'wanTx') },
         ]} />
-      ) : s.length > 0 && <p className="sub">Looking for your router's traffic counters (UPnP)… this can take about 30 seconds.</p>}
+      ) : s.length > 0 && <p className="sub">Looking for your router's traffic counters (UPnP)… this can take up to a minute.</p>}
       <LineChart title="This computer's traffic" times={times} format={bits} series={[
         { name: 'Download', color: C.down, values: col(s, 'rx') },
         { name: 'Upload', color: C.up, values: col(s, 'tx') },
@@ -105,10 +105,7 @@ export function Stats() {
         { name: 'Router', color: C.router, values: col(s, 'router') },
         { name: 'Internet', color: C.internet, values: col(s, 'internet') },
       ]} />
-      <div className="tile">
-        <span className="tile-value">{conns ?? '–'}</span>
-        <span className="tile-label">open connections on this computer</span>
-      </div>
+      <Connections count={conns} list={s.at(-1)?.connections ?? null} />
       {!s.length && <p className="sub">Connecting to live stats…</p>}
     </section>
   );
@@ -120,5 +117,47 @@ export function DevicePing({ ip, router }: { ip: string; router: boolean }) {
   return (
     <LineChart title="Ping" times={s.map(x => x.t)} format={ms} legend={false}
       series={[{ name: 'Ping', color: router ? C.router : C.down, values }]} />
+  );
+}
+
+const SERVICES: Record<number, string> = {
+  22: 'SSH', 53: 'DNS', 80: 'HTTP', 443: 'HTTPS', 587: 'Mail', 993: 'Mail', 3478: 'Calls (STUN)',
+  5223: 'Apple push', 5228: 'Google push', 8080: 'HTTP', 8443: 'HTTPS',
+};
+
+function Connections({ count, list }: { count: number | null | undefined; list: Connection[] | null }) {
+  const [open, setOpen] = useState(false);
+  const byApp = new Map<string, Connection[]>();
+  for (const c of list ?? []) {
+    const app = c.app ?? 'Unknown app';
+    byApp.set(app, [...(byApp.get(app) ?? []), c]);
+  }
+  return (
+    <div className="conns">
+      <button className="tile" aria-expanded={open} onClick={() => setOpen(!open)} disabled={!list?.length}>
+        <span className="tile-value">{count ?? '–'}</span>
+        <span className="tile-label">open connections on this computer</span>
+        {!!list?.length && <span className="tile-toggle">{open ? 'Hide' : 'Show'}</span>}
+      </button>
+      {open && (
+        <ul className="conn-list">
+          {[...byApp].map(([app, conns]) => (
+            <li key={app}>
+              <h3 className="conn-app">{app}<span className="sub">{conns.reduce((n, c) => n + c.count, 0)}</span></h3>
+              <ul>
+                {conns.map(c => (
+                  <li key={`${c.host}:${c.port}`} className="conn">
+                    <span className="conn-host" title={c.host}>{c.name ?? c.host}</span>
+                    <span className="sub">
+                      {[c.local && 'On your network', SERVICES[c.port] ?? `Port ${c.port}`, c.count > 1 && `${c.count} connections`].filter(Boolean).join(' · ')}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

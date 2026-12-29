@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dgram from 'node:dgram';
+import dns from 'node:dns/promises';
 import os from 'node:os';
 import assert from 'node:assert';
 import { execFile } from 'node:child_process';
@@ -120,7 +121,58 @@ async function ifaceBytes(iface) {
     return { rx: Number(f[0]), tx: Number(f[8]) };
   } catch { return null; }
 }
-const connections = () => run('netstat', ['-an']).then(r => r.stdout.split('\n').filter(l => l.includes('ESTABLISHED')).length, () => null);
+// ---- Open TCP connections: which app talks to what ----
+const splitHostPort = s => {
+  const m = s.match(/^\[?(.*?)\]?:(\d+)$/);
+  return m && { host: m[1].replace(/^::ffff:/, ''), port: Number(m[2]) };
+};
+const isLoopback = h => h.startsWith('127.') || h === '::1';
+
+// lsof names the owning app (macOS, and Linux where it's installed). `+c 0` keeps full names, spaces as \x20.
+export function parseLsof(text) {
+  return text.split('\n').flatMap(line => {
+    const m = line.match(/^(\S+)\s+(\d+)\s.*\sTCP\s+(\S+)->(\S+)\s+\(ESTABLISHED\)/);
+    const remote = m && splitHostPort(m[4]);
+    return remote ? [{ app: m[1].replace(/\\x20/g, ' '), pid: Number(m[2]), ...remote }] : [];
+  });
+}
+// Fallback (busybox in Docker): addresses only. Its PID column can't see host processes anyway.
+export function parseNetstat(text) {
+  return text.split('\n').filter(l => l.includes('ESTABLISHED')).flatMap(l => {
+    const remote = splitHostPort(l.trim().split(/\s+/)[4] ?? '');
+    return remote ? [{ app: null, pid: null, ...remote }] : [];
+  });
+}
+
+// Merge sockets from the same app to the same host:port, and drop loopback (apps talking to themselves).
+export function groupConnections(list) {
+  const by = new Map();
+  for (const c of list) {
+    if (isLoopback(c.host)) continue;
+    const k = `${c.app}|${c.host}|${c.port}`;
+    by.set(k, { ...c, count: (by.get(k)?.count ?? 0) + 1 });
+  }
+  return [...by.values()].sort((a, b) => (a.app ?? '~').localeCompare(b.app ?? '~') || a.host.localeCompare(b.host) || a.port - b.port);
+}
+
+const rdns = new Map(); // ip -> hostname | null (null = looked up, nothing found)
+function hostnameOf(ip) {
+  if (!rdns.has(ip) && !ip.startsWith('fe80')) {
+    rdns.set(ip, null);
+    // ponytail: cache never expires; fine for a session, a TTL if it ever runs for months
+    dns.reverse(ip).then(names => rdns.set(ip, names[0] ?? null), () => {});
+  }
+  return rdns.get(ip) ?? null;
+}
+
+async function connections(graph) {
+  const raw = await run('lsof', ['-nP', '+c', '0', '-iTCP', '-sTCP:ESTABLISHED']).then(r => parseLsof(r.stdout), () => null)
+    ?? await run('netstat', ['-tn']).then(r => parseNetstat(r.stdout), () => null)
+    ?? await run('netstat', ['-an']).then(r => parseNetstat(r.stdout), () => null);
+  if (!raw) return null;
+  const devices = new Map((graph?.nodes ?? []).filter(n => n.ip).map(n => [n.ip, n.name ?? n.ip]));
+  return groupConnections(raw).map(c => ({ ...c, name: devices.get(c.host) ?? hostnameOf(c.host), local: devices.has(c.host) }));
+}
 const ping = ip => run('ping', ['-c', '1', ip], { timeout: 1500 }).then(r => parsePing(r.stdout), () => null);
 const INTERNET = process.env.PING_TARGET ?? '1.1.1.1';
 
@@ -207,7 +259,7 @@ export const counterRate = (cur, prev, dt) => ((cur >= prev ? cur - prev : cur +
 
 const clients = new Set();
 let timer, prev, prevWan, ticks = 0;
-const latest = { router: null, internet: null, devices: {} };
+const latest = { router: null, internet: null, devices: {}, connections: null };
 
 async function tick() {
   const home = current ?? (current = await lan());
@@ -218,12 +270,14 @@ async function tick() {
     if (gw) ping(gw).then(ms => { latest.router = ms; });
     ping(INTERNET).then(ms => { latest.internet = ms; });
   }
+  if (ticks % 3 === 0) connections(graph).then(list => { latest.connections = list; });
   if (ticks % 5 === 0) {
     for (const n of graph?.nodes ?? []) if (n.kind === 'device') ping(n.ip).then(ms => { latest.devices[n.ip] = ms; });
   }
   ticks++;
 
-  const [bytes, conns, wan] = await Promise.all([iface ? ifaceBytes(iface) : null, connections(), wanBytes(gw)]);
+  const [bytes, wan] = await Promise.all([iface ? ifaceBytes(iface) : null, wanBytes(gw)]);
+  const conns = latest.connections?.reduce((n, c) => n + c.count, 0) ?? null;
   const t = Date.now();
   const dt = prev && (t - prev.t) / 1000;
   const rate = k => (bytes && prev ? Math.max(0, (bytes[k] - prev[k]) / dt) : null);
@@ -299,6 +353,16 @@ if (isMain && process.argv.includes('--test')) {
   assert.deepStrictEqual([h22.length, h22[0], h22.at(-1)], [1022, '10.0.4.1', '10.0.7.254']);
   assert.ok(hostAllowed('192.168.1.20:3000') && hostAllowed('[::1]:3000') && hostAllowed('localhost:5173') && hostAllowed('pi.local'));
   assert.ok(!hostAllowed('evil.example.com') && !hostAllowed('192.168.1.20.nip.io') && !hostAllowed(undefined));
+  const lsof = parseLsof('COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n'
+    + 'Google\\x20Chrome 3384 me 24u IPv4 0xdb 0t0 TCP 192.168.1.50:54534->142.250.1.1:443 (ESTABLISHED)\n'
+    + 'Google\\x20Chrome 3384 me 25u IPv4 0xdc 0t0 TCP 192.168.1.50:54535->142.250.1.1:443 (ESTABLISHED)\n'
+    + 'node 7441 me 29u IPv4 0x14 0t0 TCP 127.0.0.1:50487->127.0.0.1:50477 (ESTABLISHED)\n'
+    + 'rapportd 1195 me 20u IPv6 0x7e 0t0 TCP [fe80::1]:54473->[fe80::2]:60377 (ESTABLISHED)\n'
+    + 'sshd 99 me 3u IPv4 0x1 0t0 TCP 192.168.1.50:22 (LISTEN)');
+  assert.deepStrictEqual(groupConnections(lsof).map(c => [c.app, c.host, c.port, c.count]),
+    [['Google Chrome', '142.250.1.1', 443, 2], ['rapportd', 'fe80::2', 60377, 1]]);
+  assert.deepStrictEqual(parseNetstat('tcp 0 0 172.17.0.2:3000 172.17.0.1:5555 ESTABLISHED\ntcp 0 0 ::ffff:10.0.0.2:22 ::ffff:10.0.0.9:6000 ESTABLISHED\ntcp 0 0 0.0.0.0:22 0.0.0.0:* LISTEN'),
+    [{ app: null, pid: null, host: '172.17.0.1', port: 5555 }, { app: null, pid: null, host: '10.0.0.9', port: 6000 }]);
   assert.strictEqual(clampMask('255.255.0.0'), '255.255.255.0');
   assert.strictEqual(counterRate(500, 2 ** 32 - 500, 1), 1000); // 32-bit wrap
   console.log('ok');

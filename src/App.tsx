@@ -74,7 +74,7 @@ export default function App() {
     const scene = fg.current?.scene();
     if (!scene) return;
     scene.fog = new THREE.Fog(css('--bg-deep'), 250, 1000);
-    const grid = new THREE.GridHelper(2400, 60, '#2a3540', '#1d252d'); // one-off: grid lines, dark ambient room
+    const grid = new THREE.GridHelper(2400, 60, '#262626', '#161616'); // one-off: grid lines, dark ambient room
     grid.position.y = -140;
     scene.add(grid);
     return () => void scene.remove(grid);
@@ -179,7 +179,7 @@ export default function App() {
           showNavInfo={false}
           nodeThreeObject={nodeObject}
           nodeLabel={() => ''}
-          linkColor={l => (linkLit(l) ? css('--edge') : '#232c35')}
+          linkColor={l => (linkLit(l) ? css('--edge') : '#1f1f1f')}
           linkOpacity={0.7}
           linkWidth={l => (focus && [idOf(l.source), idOf(l.target)].includes(focus.id) ? 1.2 : 0.5)}
           linkDirectionalParticles={l => (linkLit(l) ? 3 : 0)}
